@@ -1,0 +1,66 @@
+#!/bin/sh
+# Runs before `git push`. For every ref being pushed it checks:
+#  1. No push (create, update or delete) to protected branches.
+#  2. Branch names follow the naming convention.
+#  3. No merge commits are being pushed (history must stay linear).
+# Force pushes to your own working branches are allowed (needed after a rebase);
+# use `git push --force-with-lease`, never plain --force.
+set -e
+set -f
+. "$(dirname -- "$0")/_lib.sh"
+
+remote=$1
+
+while read -r local_ref local_sha remote_ref remote_sha; do
+  case "$remote_ref" in
+    refs/heads/*) branch=${remote_ref#refs/heads/} ;;
+    *) continue ;;   # tags etc. are protected server-side
+  esac
+
+  # 1. Protected branches
+  if is_protected "$branch"; then
+    if [ "$local_sha" = "$ZERO_SHA" ]; then
+      block "Deleting '$branch' is not allowed"
+    fi
+    block "Direct pushes to '$branch' are not allowed" \
+      "Push a working branch and open a pull request:" \
+      "    git switch -c feature/<short-name>" \
+      "    git push -u origin HEAD" \
+      "Then reset your local '$branch':  git switch $branch && git reset --hard origin/$branch"
+  fi
+
+  # Deleting your own branch is fine
+  [ "$local_sha" = "$ZERO_SHA" ] && continue
+
+  # 2. Branch naming
+  if ! printf '%s\n' "$branch" | grep -Eq "$BRANCH_NAME_REGEX"; then
+    block "Branch name '$branch' does not follow the convention" \
+      "Allowed: feature/… bugfix/… hotfix/… chore/… docs/… refactor/… test/… perf/… ci/… release/…" \
+      "Use lowercase letters, digits, '.', '_' or '-' after the prefix." \
+      "Rename:  git branch -m feature/<short-name>"
+  fi
+
+  # 3. Merge commits in the commits being pushed
+  if [ "$remote_sha" = "$ZERO_SHA" ]; then
+    range="$local_sha --not --remotes=$remote"
+  else
+    range="$remote_sha..$local_sha"
+    # A rewritten branch (after rebase): only check what is new
+    if ! git merge-base --is-ancestor "$remote_sha" "$local_sha" 2>/dev/null; then
+      range="$local_sha --not --remotes=$remote"
+    fi
+  fi
+  # shellcheck disable=SC2086
+  merges=$(git rev-list --merges $range 2>/dev/null || true)
+  if [ -n "$merges" ]; then
+    first=$(printf '%s\n' "$merges" | head -n 1)
+    block "Merge commits cannot be pushed to '$branch'" \
+      "History must stay linear; branches are merged only via pull requests." \
+      "Merge commit found: $(git log -1 --format='%h %s' "$first")" \
+      "Fix it by rebasing your branch onto main (this drops the merge commits):" \
+      "    git fetch origin && git rebase origin/main" \
+      "    git push --force-with-lease"
+  fi
+done
+
+exit 0

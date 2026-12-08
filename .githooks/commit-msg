@@ -1,0 +1,30 @@
+#!/bin/sh
+# Enforces Conventional Commits on every commit subject line.
+set -e
+set -f
+. "$(dirname -- "$0")/_lib.sh"
+
+msg_file=$1
+subject=$(grep -v '^#' "$msg_file" | sed '/^[[:space:]]*$/d' | head -n 1)
+
+# Allow autosquash helpers; they disappear after `git rebase -i --autosquash`.
+case "$subject" in
+  "fixup! "*|"squash! "*|"amend! "*) exit 0 ;;
+esac
+
+if ! printf '%s\n' "$subject" | grep -Eq "$COMMIT_MSG_REGEX"; then
+  block "Commit message does not follow Conventional Commits" \
+    "Got:      $subject" \
+    "Expected: <type>(<optional scope>): <description>" \
+    "Types:    feat fix docs style refactor perf test build ci chore revert" \
+    "Examples: feat(auth): add Azure AD sign-in" \
+    "          fix: handle empty search results"
+fi
+
+len=$(printf '%s' "$subject" | wc -m | tr -d ' ')
+if [ "$len" -gt "$COMMIT_SUBJECT_MAX" ]; then
+  block "Commit subject is $len characters (max $COMMIT_SUBJECT_MAX)" \
+    "Keep the first line short; put details in the body after a blank line."
+fi
+
+exit 0

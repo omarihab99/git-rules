@@ -1,0 +1,11 @@
+{
+  "name": "git-workflow-sandbox",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Throwaway repository for testing the PR-only Git workflow rulesets",
+  "scripts": {
+    "test": "node --test test/",
+    "prepare": "git config core.hooksPath .githooks || true"
+  },
+  "engines": { "node": ">=20" }
+}

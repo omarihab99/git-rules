@@ -1,0 +1,34 @@
+#!/bin/sh
+# Runs before every `git commit`.
+#  1. Blocks finishing a conflicted merge (the pre-merge-commit hook does not run
+#     when a merge stops on conflicts; the merge is completed by `git commit`).
+#  2. Blocks commits directly on protected branches.
+#  3. Blocks leftover conflict markers.
+set -e
+set -f
+. "$(dirname -- "$0")/_lib.sh"
+
+# 1. Conflicted merge being concluded
+if git rev-parse -q --verify MERGE_HEAD >/dev/null 2>&1; then
+  block "Local merges are not allowed" \
+    "You are concluding a merge. Abort it and use a pull request instead:" \
+    "    git merge --abort" \
+    "Then update your branch with:  git fetch origin && git rebase origin/main"
+fi
+
+# 2. Commits on protected branches
+branch=$(current_branch || true)
+if [ -n "$branch" ] && is_protected "$branch"; then
+  block "Direct commits to '$branch' are not allowed" \
+    "Create a working branch and open a pull request:" \
+    "    git switch -c feature/<short-name>" \
+    "Your staged changes come with you to the new branch."
+fi
+
+# 3. Conflict markers in staged changes
+if git diff --cached --diff-filter=ACM -U0 | grep -nE '^\+(<<<<<<<|>>>>>>>)( |$)' >/dev/null 2>&1; then
+  block "Conflict markers found in staged files" \
+    "Resolve the conflicts, then stage the files again."
+fi
+
+exit 0

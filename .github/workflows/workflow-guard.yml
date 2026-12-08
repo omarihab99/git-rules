@@ -1,0 +1,88 @@
+# Server-side twin of the local hooks. Runs on every pull request and is a
+# required status check (see .github/rulesets/01-protect-main-branches.json),
+# so it cannot be skipped with --no-verify.
+name: workflow-guard
+
+on:
+  pull_request:
+    types: [opened, edited, reopened, synchronize, ready_for_review]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: workflow-guard-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  workflow-guard:
+    name: workflow-guard
+    runs-on: ubuntu-latest
+    env:
+      # Untrusted PR data goes through env vars, never inline ${{ }} in scripts
+      PR_TITLE: ${{ github.event.pull_request.title }}
+      HEAD_REF: ${{ github.event.pull_request.head.ref }}
+      BASE_SHA: ${{ github.event.pull_request.base.sha }}
+      HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+    steps:
+      - name: Check out the PR head (not GitHub's synthetic merge commit)
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Load policy
+        run: |
+          set -f
+          . .githooks/workflow.conf
+          {
+            echo "BRANCH_NAME_REGEX=$BRANCH_NAME_REGEX"
+            echo "COMMIT_MSG_REGEX=$COMMIT_MSG_REGEX"
+            echo "COMMIT_SUBJECT_MAX=$COMMIT_SUBJECT_MAX"
+          } >> "$GITHUB_ENV"
+
+      - name: Branch name follows the convention
+        run: |
+          if ! printf '%s\n' "$HEAD_REF" | grep -Eq "$BRANCH_NAME_REGEX"; then
+            echo "::error::Branch '$HEAD_REF' does not match $BRANCH_NAME_REGEX"
+            exit 1
+          fi
+
+      - name: PR title follows Conventional Commits (it becomes the squash commit)
+        run: |
+          if ! printf '%s\n' "$PR_TITLE" | grep -Eq "$COMMIT_MSG_REGEX"; then
+            echo "::error::PR title must look like 'feat(scope): description'. Got: $PR_TITLE"
+            exit 1
+          fi
+
+      - name: No merge commits in the PR
+        run: |
+          merges=$(git rev-list --merges "$BASE_SHA..$HEAD_SHA")
+          if [ -n "$merges" ]; then
+            echo "::error::This PR contains merge commits. Rebase onto the base branch instead:"
+            git log --oneline --merges "$BASE_SHA..$HEAD_SHA"
+            echo "Fix: git fetch origin && git rebase origin/main && git push --force-with-lease"
+            exit 1
+          fi
+
+      - name: Every commit message follows Conventional Commits
+        run: |
+          bad=0
+          for sha in $(git rev-list --no-merges "$BASE_SHA..$HEAD_SHA"); do
+            subject=$(git log -1 --format=%s "$sha")
+            case "$subject" in "fixup! "*|"squash! "*|"amend! "*) continue ;; esac
+            if ! printf '%s\n' "$subject" | grep -Eq "$COMMIT_MSG_REGEX" \
+               || [ "${#subject}" -gt "$COMMIT_SUBJECT_MAX" ]; then
+              echo "::error::$(git log -1 --format='%h' "$sha"): $subject"
+              bad=1
+            fi
+          done
+          exit $bad
+
+      - name: No conflict markers in changed files
+        run: |
+          if git diff "$BASE_SHA...$HEAD_SHA" -U0 | grep -nE '^\+(<<<<<<<|>>>>>>>)( |$)'; then
+            echo "::error::Conflict markers found in the diff"
+            exit 1
+          fi

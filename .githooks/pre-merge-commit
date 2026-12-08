@@ -1,0 +1,19 @@
+#!/bin/sh
+# Runs before `git merge` / `git pull` creates a merge commit (no-conflict case).
+# Policy: branches are combined ONLY through pull requests on GitHub.
+set -e
+set -f
+. "$(dirname -- "$0")/_lib.sh"
+
+block "Local merges are not allowed" \
+  "Branches are merged only through a Pull Request on GitHub." \
+  "" \
+  "First clean up the stopped merge:" \
+  "    git merge --abort" \
+  "" \
+  "To bring the latest main into your branch, rebase instead:" \
+  "    git fetch origin && git rebase origin/main" \
+  "    git push --force-with-lease" \
+  "" \
+  "To update a branch from its remote copy:" \
+  "    git pull --rebase"
